@@ -7,92 +7,164 @@ import {
   setDuration,
   setIsPlaying,
   setCurrentTrack,
+  setPlaylist,
+  setCurrentIndex,
   setQueue,
   setVolume,
 } from "@/store/audioSlice";
 import type { Track } from "@/types/audio";
 
+// Singleton audio element outside the component to survive React Strict Mode double-mounts
+let globalAudio: HTMLAudioElement | null = null;
+let isAudioInitialized = false;
+
 export function useAudioEngine() {
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const queueRef = useRef<Track[]>([]);
   const dispatch = useAppDispatch();
-  const { currentTrack, isPlaying, queue, volume } = useAppSelector((s) => s.audio);
-  queueRef.current = queue;
+  const { currentTrack, isPlaying, queue, playlist, currentIndex, volume } = useAppSelector((s) => s.audio);
+
+  const stateRef = useRef({ queue, playlist, currentIndex });
+  // Keep stateRef up to date for event listeners without re-binding
+  useEffect(() => {
+    stateRef.current = { queue, playlist, currentIndex };
+  }, [queue, playlist, currentIndex]);
 
   const ensureAudio = useCallback((): HTMLAudioElement => {
     if (typeof document === "undefined") return null!;
-    if (!audioRef.current) {
-      const el = document.createElement("audio");
-      el.preload = "metadata";
-      audioRef.current = el;
 
-      el.addEventListener("timeupdate", () => dispatch(setCurrentTime(el.currentTime)));
+    if (!globalAudio) {
+      globalAudio = document.createElement("audio");
+      globalAudio.preload = "metadata";
+    }
+
+    if (!isAudioInitialized && globalAudio) {
+      isAudioInitialized = true;
+      const el = globalAudio;
+
+      el.addEventListener("timeupdate", () => {
+        dispatch(setCurrentTime(el.currentTime));
+      });
+
       el.addEventListener("loadedmetadata", () => {
         if (!isNaN(el.duration) && el.duration !== Infinity) {
           dispatch(setDuration(el.duration));
         }
       });
+
       el.addEventListener("ended", () => {
-        dispatch(setIsPlaying(false));
-        dispatch(setCurrentTime(0));
-        const currentQueue = queueRef.current;
-        const nextTrack = currentQueue[0];
-        if (nextTrack) {
-          dispatch(setCurrentTrack(nextTrack));
+        const { queue: currentQueue, playlist: currentPlaylist, currentIndex: currIdx } = stateRef.current;
+
+        let nextTrack: Track | null = null;
+
+        if (currentQueue.length > 0) {
+          nextTrack = currentQueue[0];
           dispatch(setQueue(currentQueue.slice(1)));
+          dispatch(setCurrentTrack(nextTrack));
+        }
+        else if (currentPlaylist.length > 0 && currIdx < currentPlaylist.length - 1) {
+          nextTrack = currentPlaylist[currIdx + 1];
+          dispatch(setCurrentIndex(currIdx + 1));
+        }
+
+        if (nextTrack) {
           el.src = nextTrack.src;
-          el.play().catch(() => { });
-          dispatch(setIsPlaying(true));
+          el.play().then(() => dispatch(setIsPlaying(true))).catch(() => { });
         } else {
+          dispatch(setIsPlaying(false));
+          dispatch(setCurrentTime(0));
           dispatch(setCurrentTrack(null));
         }
       });
+
       el.addEventListener("error", () => dispatch(setIsPlaying(false)));
+      el.addEventListener("pause", () => dispatch(setIsPlaying(false)));
+      el.addEventListener("play", () => dispatch(setIsPlaying(true)));
     }
-    return audioRef.current;
+
+    return globalAudio;
   }, [dispatch]);
 
+  // Handle volume changes
   useEffect(() => {
     const el = ensureAudio();
     if (!el) return;
     el.volume = volume;
   }, [volume, ensureAudio]);
 
+  // Handle track changes
   useEffect(() => {
-    const el = audioRef.current;
-    if (!el || !currentTrack) return;
-    el.src = currentTrack.src;
-    dispatch(setDuration(currentTrack.duration));
-    dispatch(setCurrentTime(0));
-    if (isPlaying) el.play().catch(() => { });
-  }, [currentTrack?.id, dispatch]);
-
-  useEffect(() => {
-    const el = audioRef.current;
+    const el = ensureAudio();
     if (!el) return;
-    if (isPlaying) el.play().catch(() => { });
-    else el.pause();
-  }, [isPlaying]);
+
+    if (currentTrack) {
+      if (!el.src.endsWith(currentTrack.src)) {
+        el.pause();
+        el.src = currentTrack.src;
+        dispatch(setDuration(currentTrack.duration));
+        dispatch(setCurrentTime(0));
+
+        // Use the loadeddata event to ensure we can play
+        const onLoadedData = () => {
+          if (isPlaying) {
+            el.play().catch(() => dispatch(setIsPlaying(false)));
+          }
+          el.removeEventListener("loadeddata", onLoadedData);
+        };
+        el.addEventListener("loadeddata", onLoadedData);
+      }
+    } else {
+      el.pause();
+      el.src = "";
+    }
+  }, [currentTrack?.id, dispatch, ensureAudio]);
+
+  // Handle play/pause from Redux state changes
+  useEffect(() => {
+    const el = ensureAudio();
+    if (!el || !currentTrack) return;
+
+    if (isPlaying) {
+      if (el.paused && el.readyState >= 2) {
+        el.play().catch(() => { dispatch(setIsPlaying(false)); });
+      }
+    } else {
+      if (!el.paused) {
+        el.pause();
+      }
+    }
+  }, [isPlaying, currentTrack, ensureAudio, dispatch]);
 
   const play = useCallback(
     (track?: Track) => {
       const toPlay = track ?? currentTrack;
       if (!toPlay) return;
       const el = ensureAudio();
+
       if (currentTrack?.id !== toPlay.id) {
         dispatch(setCurrentTrack(toPlay));
-        el.src = toPlay.src;
-        dispatch(setCurrentTime(0));
+      } else {
+        if (el.readyState >= 2) {
+          el.play().catch(() => { });
+        }
       }
-      el.play().then(() => dispatch(setIsPlaying(true))).catch(() => { });
+
+      dispatch(setIsPlaying(true));
     },
     [currentTrack, dispatch, ensureAudio]
   );
 
+  const playPlaylist = useCallback(
+    (tracks: Track[], index: number) => {
+      dispatch(setPlaylist({ tracks, index }));
+      dispatch(setIsPlaying(true));
+    },
+    [dispatch]
+  );
+
   const pause = useCallback(() => {
-    audioRef.current?.pause();
+    const el = ensureAudio();
+    el?.pause();
     dispatch(setIsPlaying(false));
-  }, [dispatch]);
+  }, [dispatch, ensureAudio]);
 
   const togglePlayPause = useCallback(() => {
     if (currentTrack) {
@@ -103,46 +175,60 @@ export function useAudioEngine() {
 
   const seek = useCallback(
     (time: number) => {
-      const el = audioRef.current;
+      const el = ensureAudio();
       if (el) {
         el.currentTime = time;
         dispatch(setCurrentTime(time));
       }
     },
-    [dispatch]
+    [dispatch, ensureAudio]
   );
 
   const skipNext = useCallback(() => {
-    if (queue.length > 0) {
-      const next = queue[0];
-      dispatch(setQueue(queue.slice(1)));
-      play(next);
+    const { queue: currentQueue, playlist: currentPlaylist, currentIndex: currIdx } = stateRef.current;
+
+    if (currentQueue.length > 0) {
+      const next = currentQueue[0];
+      dispatch(setQueue(currentQueue.slice(1)));
+      dispatch(setCurrentTrack(next));
+      dispatch(setIsPlaying(true));
+    } else if (currentPlaylist.length > 0 && currIdx < currentPlaylist.length - 1) {
+      dispatch(setCurrentIndex(currIdx + 1));
+      dispatch(setIsPlaying(true));
     }
-  }, [queue, play, dispatch]);
+  }, [dispatch]);
 
   const skipPrevious = useCallback(() => {
-    const el = audioRef.current;
+    const el = ensureAudio();
     if (!el || !currentTrack) return;
+
     if (el.currentTime > 3) {
       seek(0);
-    } else if (queue.length > 0) {
-      const prev = queue[queue.length - 1];
-      dispatch(setQueue(queue.slice(0, -1)));
-      play(prev);
+      return;
     }
-  }, [currentTrack, queue, play, seek, dispatch]);
+
+    const { playlist: currentPlaylist, currentIndex: currIdx } = stateRef.current;
+
+    if (currentPlaylist.length > 0 && currIdx > 0) {
+      dispatch(setCurrentIndex(currIdx - 1));
+      dispatch(setIsPlaying(true));
+    } else {
+      seek(0);
+    }
+  }, [currentTrack, seek, dispatch, ensureAudio]);
 
   const setVolumeLevel = useCallback(
     (v: number) => {
-      const el = audioRef.current;
+      const el = ensureAudio();
       if (el) el.volume = v;
       dispatch(setVolume(v));
     },
-    [dispatch]
+    [dispatch, ensureAudio]
   );
 
   return {
     play,
+    playPlaylist,
     pause,
     togglePlayPause,
     seek,
@@ -152,5 +238,7 @@ export function useAudioEngine() {
     currentTrack,
     isPlaying,
     queue,
+    playlist,
+    currentIndex,
   };
 }

@@ -3,7 +3,9 @@ import type { Track } from "@/types/audio";
 
 export interface AudioPlayerState {
   currentTrack: Track | null;
-  queue: Track[];
+  queue: Track[]; // We can keep queue for user-added "play next" tracks, but also add playlist
+  playlist: Track[];
+  currentIndex: number;
   isPlaying: boolean;
   volume: number;
   currentTime: number;
@@ -14,6 +16,8 @@ export interface AudioPlayerState {
 const initialState: AudioPlayerState = {
   currentTrack: null,
   queue: [],
+  playlist: [],
+  currentIndex: -1,
   isPlaying: false,
   volume: 0.8,
   currentTime: 0,
@@ -32,6 +36,21 @@ const audioSlice = createSlice({
       } else {
         state.duration = 0;
         state.currentTime = 0;
+      }
+    },
+    setPlaylist: (state, action: PayloadAction<{ tracks: Track[]; index: number }>) => {
+      state.playlist = action.payload.tracks;
+      state.currentIndex = action.payload.index;
+      state.currentTrack = action.payload.tracks[action.payload.index] || null;
+      if (state.currentTrack) {
+        state.duration = state.currentTrack.duration;
+      }
+    },
+    setCurrentIndex: (state, action: PayloadAction<number>) => {
+      state.currentIndex = action.payload;
+      state.currentTrack = state.playlist[action.payload] || null;
+      if (state.currentTrack) {
+        state.duration = state.currentTrack.duration;
       }
     },
     setQueue: (state, action: PayloadAction<Track[]>) => {
@@ -84,6 +103,8 @@ const audioSlice = createSlice({
 
 export const {
   setCurrentTrack,
+  setPlaylist,
+  setCurrentIndex,
   setQueue,
   addToQueue,
   removeFromQueue,

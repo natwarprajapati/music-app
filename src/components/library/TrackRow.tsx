@@ -11,18 +11,23 @@ import { toggleFavorite, addToQueue } from "@/store/audioSlice";
 interface TrackRowProps {
   track: Track;
   index: number;
+  contextTracks?: Track[];
   onDragStart: (track: Track) => void;
 }
 
-export function TrackRow({ track, index, onDragStart }: TrackRowProps) {
-  const { play, currentTrack, isPlaying } = useAudioEngine();
+export function TrackRow({ track, index, contextTracks, onDragStart }: TrackRowProps) {
+  const { play, playPlaylist, currentTrack, isPlaying } = useAudioEngine();
   const dispatch = useAppDispatch();
   const isFavorite = useAppSelector((s) => s.audio.favorites.some((f) => f.id === track.id));
   const isActive = currentTrack?.id === track.id;
 
   const handlePlay = useCallback(() => {
-    play(track);
-  }, [track, play]);
+    if (contextTracks && contextTracks.length > 0) {
+      playPlaylist(contextTracks, index);
+    } else {
+      play(track);
+    }
+  }, [track, index, contextTracks, play, playPlaylist]);
 
   const handleDoubleClick = useCallback(() => {
     handlePlay();

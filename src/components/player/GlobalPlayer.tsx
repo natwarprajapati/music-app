@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { setVolume, setCurrentTime } from "@/store/audioSlice";
 import { useAudioEngine } from "@/features/audio";
@@ -28,6 +28,7 @@ export function GlobalPlayer() {
 
   const [isSeeking, setIsSeeking] = useState(false);
   const [seekValue, setSeekValue] = useState(0);
+  const lastSeekTimeRef = useRef(0);
 
   const displayTime = isSeeking ? seekValue : currentTime;
   const progressPercent = duration > 0 ? (displayTime / duration) * 100 : 0;
@@ -41,7 +42,13 @@ export function GlobalPlayer() {
   const onSeekChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const t = parseFloat(e.target.value);
     setSeekValue(t);
-    seek(t);
+
+    // Throttle real-time scrubbing to prevent audio engine from locking up
+    const now = Date.now();
+    if (now - lastSeekTimeRef.current > 150) {
+      lastSeekTimeRef.current = now;
+      seek(t);
+    }
   };
 
   const onSeekStart = useCallback(() => {

@@ -11,7 +11,7 @@ import type { Track } from "@/types/audio";
 export function FavoritesSidebar() {
   const favorites = useAppSelector((s) => s.audio.favorites);
   const dispatch = useAppDispatch();
-  const { play, currentTrack, isPlaying } = useAudioEngine();
+  const { playPlaylist, currentTrack, isPlaying } = useAudioEngine();
   const [isDragOver, setIsDragOver] = useState(false);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -69,7 +69,7 @@ export function FavoritesSidebar() {
               {isDragOver ? "Drop here" : "No favorites yet"}
             </motion.li>
           ) : (
-            favorites.map((track) => (
+            favorites.map((track, index) => (
               <motion.li
                 key={track.id}
                 layout
@@ -80,7 +80,7 @@ export function FavoritesSidebar() {
               >
                 <div
                   className="relative w-10 h-10 rounded-md overflow-hidden bg-white/10 shrink-0 cursor-pointer"
-                  onClick={() => play(track)}
+                  onClick={() => playPlaylist(favorites, index)}
                 >
                   <Image
                     src={track.coverUrl}

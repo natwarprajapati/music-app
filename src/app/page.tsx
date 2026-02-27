@@ -93,6 +93,7 @@ export default function LibraryPage() {
                         key={track.id}
                         track={track}
                         index={index}
+                        contextTracks={filteredTracks}
                         onDragStart={handleDragStart}
                       />
                     ))}
